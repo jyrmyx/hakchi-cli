@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text;
 using FelLib;
 using Hakchi.Usb;
 using Spectre.Console;
@@ -173,12 +172,7 @@ internal sealed class InstallKernelCommand : Command<InstallKernelCommand.Settin
                 if (version.Contains("VERSION_MISSING", StringComparison.Ordinal))
                     throw new InvalidOperationException("The Mini came back, but /var/version is missing. Check ./run status before trying again.");
 
-                var stillRam = version.Split('\n').Any(static line =>
-                {
-                    var t = line.TrimEnd('\r');
-                    return t is "ROOTTYPE=rootfs" or "ROOTTYPE=ramfs" or "ROOTTYPE=tmpfs";
-                });
-                if (stillRam)
+                if (RecoveryShell.StillOnRamDisk(version))
                     throw new InvalidOperationException("The shell is still a RAM disk. boot did not finish the install.");
 
                 if (plan.BackupOutPath != null)
@@ -220,10 +214,7 @@ internal sealed class InstallKernelCommand : Command<InstallKernelCommand.Settin
 
     private static void UploadArchive(DeviceSession session, string path, string tarCommand)
     {
-        var kind = HmodArchive.DetectKind(path);
-        var command = kind == HmodSourceKind.Gzip
-            ? tarCommand.Replace("tar -xC", "tar -xzC", StringComparison.Ordinal)
-            : tarCommand;
+        var command = HmodArchive.TarExtractCommand(tarCommand, HmodArchive.DetectKind(path));
         UploadFile(session, path, command);
     }
 
@@ -250,9 +241,7 @@ internal sealed class InstallKernelCommand : Command<InstallKernelCommand.Settin
                 session.Download("hakchi getBackup2", fs, timeoutMs: 300000);
             using (var fs = File.OpenRead(partial))
             {
-                var magic = new byte[8];
-                var n = fs.Read(magic, 0, magic.Length);
-                if (n < 8 || Encoding.ASCII.GetString(magic) != "ANDROID!")
+                if (!AndroidBootImage.HasMagic(fs))
                 {
                     AnsiConsole.MarkupLine("[yellow]getBackup2 did not return an Android boot image. The local backup was discarded.[/]");
                     return;
@@ -375,9 +364,7 @@ internal sealed class DumpKernelCommand : Command<DumpKernelCommand.Settings>
                     session.Download("hakchi getBackup2", fs, timeoutMs: 300000);
                 using (var fs = File.OpenRead(partial))
                 {
-                    var magic = new byte[8];
-                    var n = fs.Read(magic, 0, magic.Length);
-                    if (n < 8 || Encoding.ASCII.GetString(magic) != "ANDROID!")
+                    if (!AndroidBootImage.HasMagic(fs))
                     {
                         throw new InvalidDataException(
                             "The console did not return an Android boot image. There may be no stock backup on NAND yet.");

@@ -29,22 +29,23 @@ internal static class HmodInstaller
         return (int)Math.Clamp(seconds * 1000, 180_000L, 3_600_000L);
     }
 
+    // Installed modules are recorded as /var/lib/hakchi/hmod/uninstall-<name>.
+    // pack_list prints the name. A raw ls shows the uninstall- filename instead.
+    internal const string ListScript =
+        """
+        set +e
+        if command -v hakchi >/dev/null 2>&1; then
+          hakchi pack_list
+        elif [ -d /var/lib/hakchi/hmod ]; then
+          ls -1 /var/lib/hakchi/hmod
+        else
+          echo HMOD_NONE
+        fi
+        """;
+
     public static IReadOnlyList<string> List(DeviceSession session)
     {
-        // Installed modules are recorded as /var/lib/hakchi/hmod/uninstall-<name>.
-        // pack_list prints the name. A raw ls shows the uninstall- filename instead.
-        var raw = session.RunScript(
-            """
-            set +e
-            if command -v hakchi >/dev/null 2>&1; then
-              hakchi pack_list
-            elif [ -d /var/lib/hakchi/hmod ]; then
-              ls -1 /var/lib/hakchi/hmod
-            else
-              echo HMOD_NONE
-            fi
-            """,
-            timeoutMs: 30000);
+        var raw = session.RunScript(ListScript, timeoutMs: 30000);
 
         var names = new List<string>();
         foreach (var rawLine in raw.Split('\n'))
@@ -81,13 +82,12 @@ internal static class HmodInstaller
                 kind = HmodSourceKind.Tar;
             }
 
-            var flags = kind == HmodSourceKind.Gzip ? "-xz" : "-x";
             var length = new FileInfo(uploadPath).Length;
             AnsiConsole.MarkupLine($"[grey]Uploading {Markup.Escape(module.Name)} ({length / 1024} KiB)…[/]");
             using (var fs = File.OpenRead(uploadPath))
             {
                 session.RunWithStdin(
-                    $"tar {flags}C \"{dir}\"",
+                    HmodArchive.TarExtractCommand($"tar -xC \"{dir}\"", kind),
                     fs,
                     timeoutMs: UploadTimeoutMs(length));
             }
@@ -154,7 +154,7 @@ internal static class HmodInstaller
             throw new InvalidOperationException($"hakchi pack_uninstall failed for {module}.");
     }
 
-    private static bool ExitOk(string output)
+    internal static bool ExitOk(string output)
     {
         string? exit = null;
         foreach (var raw in output.Split('\n'))

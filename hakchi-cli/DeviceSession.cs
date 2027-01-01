@@ -249,7 +249,7 @@ internal sealed class DeviceSession : IDisposable
         }
     }
 
-    private static void RejectDestructive(string command, bool allowDestructive)
+    internal static void RejectDestructive(string command, bool allowDestructive)
     {
         if (allowDestructive)
             return;

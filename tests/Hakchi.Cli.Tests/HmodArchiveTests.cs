@@ -104,10 +104,137 @@ public class HmodArchiveTests
     }
 
     [Fact]
-    public void ModuleName_RejectsSpaces()
+    public void ModuleName_RejectsSpacesAndAcceptsTheAllowedSet()
     {
         var ex = Assert.Throws<InvalidDataException>(() => HmodArchive.ModuleName("Bad Name.hmod"));
         Assert.Contains("1–64", ex.Message);
+        Assert.Throws<InvalidDataException>(() => HmodArchive.ModuleName(".hmod"));
+        Assert.Throws<InvalidDataException>(() => HmodArchive.ModuleName(new string('a', 65) + ".hmod"));
+        Assert.Equal("core+1.0_a-b", HmodArchive.ModuleName("core+1.0_a-b.hmod"));
+    }
+
+    [Fact]
+    public void Inspect_RejectsAColonAndAnAbsoluteLinkAndKeepsARelativeLink()
+    {
+        using var tmp = new TempDir();
+        var colon = Path.Combine(tmp.Path, "colon.hmod");
+        File.WriteAllBytes(colon, Gzip(Ustar(("bad:name", "x"u8.ToArray()))));
+        Assert.Contains("scheme", Assert.Throws<InvalidDataException>(() => HmodArchive.Inspect(colon)).Message);
+
+        var absolute = Path.Combine(tmp.Path, "absolute.hmod");
+        WriteLink(absolute, "bin/tool", "/etc/passwd");
+        Assert.Contains("absolute", Assert.Throws<InvalidDataException>(() => HmodArchive.Inspect(absolute)).Message);
+
+        var relative = Path.Combine(tmp.Path, "relative.hmod");
+        WriteLink(relative, "bin/tool", "payload");
+        var inspection = HmodArchive.Inspect(relative);
+        Assert.Contains("bin/tool", inspection.Entries);
+    }
+
+    [Fact]
+    public void Inspect_NormalizesBackslashesAndADotSlashPrefix()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "slash.hmod");
+        File.WriteAllBytes(path, Gzip(Ustar(("usr\\bin\\tool", "x"u8.ToArray()), ("./readme", "hi"u8.ToArray()))));
+
+        var inspection = HmodArchive.Inspect(path);
+        Assert.Contains("usr/bin/tool", inspection.Entries);
+        Assert.Contains("readme", inspection.Entries);
+    }
+
+    [Fact]
+    public void Inspect_DirectoryRefusesASymlink()
+    {
+        using var tmp = new TempDir();
+        var dir = Path.Combine(tmp.Path, "mod.hmod");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "payload"), "x");
+        File.CreateSymbolicLink(Path.Combine(dir, "link"), "payload");
+
+        var ex = Assert.Throws<InvalidDataException>(() => HmodArchive.Inspect(dir));
+        Assert.Contains("symlink", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void WriteDirectoryTar_UsesRootOwnershipAndSkipsAppleJunk()
+    {
+        using var tmp = new TempDir();
+        var dir = Path.Combine(tmp.Path, "font.hmod");
+        Directory.CreateDirectory(Path.Combine(dir, "usr"));
+        Directory.CreateDirectory(Path.Combine(dir, "__MACOSX"));
+        File.WriteAllText(Path.Combine(dir, "install"), "#!/bin/sh\n");
+        File.WriteAllText(Path.Combine(dir, "usr", "font.ttf"), "font");
+        File.WriteAllText(Path.Combine(dir, "._skip"), "junk");
+        File.WriteAllText(Path.Combine(dir, "__MACOSX", "x"), "junk");
+
+        var tarPath = Path.Combine(tmp.Path, "packed.hmod");
+        using (var output = File.Create(tarPath))
+            HmodArchive.WriteDirectoryTar(dir, output);
+
+        using var fs = File.OpenRead(tarPath);
+        using var reader = new TarReader(fs);
+        var seen = new List<string>();
+        while (reader.GetNextEntry() is { } entry)
+        {
+            seen.Add(entry.Name);
+            Assert.Equal(0, entry.Uid);
+            Assert.Equal(0, entry.Gid);
+            Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(1_700_000_000), entry.ModificationTime);
+            if (entry.Name == "install")
+            {
+                Assert.Equal(
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute,
+                    entry.Mode);
+            }
+            else if (entry.Name == "usr/font.ttf")
+            {
+                Assert.Equal(
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite |
+                    UnixFileMode.GroupRead | UnixFileMode.OtherRead,
+                    entry.Mode);
+            }
+        }
+
+        Assert.Contains("install", seen);
+        Assert.Contains("usr/font.ttf", seen);
+        Assert.DoesNotContain(seen, name => name.Contains("._", StringComparison.Ordinal) || name.Contains("__MACOSX", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ExtractEntry_CopiesTheNamedFile()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "retroarch.hmod");
+        WriteGzip(path, ("usr/bin/retroarch", "payload"u8.ToArray()));
+        var dest = Path.Combine(tmp.Path, "out", "retroarch");
+
+        HmodArchive.ExtractEntry(path, "usr/bin/retroarch", dest);
+
+        Assert.Equal("payload", File.ReadAllText(dest));
+        Assert.Throws<FileNotFoundException>(() => HmodArchive.ExtractEntry(path, "missing", dest));
+    }
+
+    [Fact]
+    public void TarExtractCommand_AddsGzipDecompressionOnlyForGzip()
+    {
+        const string ustar = "tar -xC /hakchi/transfer --exclude=./hakchi.hmod";
+        Assert.Equal(
+            "tar -xzC /hakchi/transfer --exclude=./hakchi.hmod",
+            HmodArchive.TarExtractCommand(ustar, HmodSourceKind.Gzip));
+        Assert.Equal(ustar, HmodArchive.TarExtractCommand(ustar, HmodSourceKind.Tar));
+        Assert.Throws<InvalidOperationException>(() => HmodArchive.TarExtractCommand(ustar, HmodSourceKind.Directory));
+    }
+
+    [Fact]
+    public void DetectKind_RejectsAFileThatIsNotAnArchive()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "notes.hmod");
+        File.WriteAllText(path, "not an archive");
+        Assert.Throws<InvalidDataException>(() => HmodArchive.DetectKind(path));
     }
 
     [Fact]
@@ -116,6 +243,14 @@ public class HmodArchiveTests
         Assert.Equal(180_000, HmodInstaller.UploadTimeoutMs(1));
         Assert.True(HmodInstaller.UploadTimeoutMs(50 * 1024 * 1024) > 180_000);
         Assert.Equal(3_600_000, HmodInstaller.UploadTimeoutMs(1024L * 1024 * 1024));
+    }
+
+    private static void WriteLink(string path, string name, string target)
+    {
+        using var output = File.Create(path);
+        using var gzip = new GZipStream(output, CompressionLevel.SmallestSize);
+        using var writer = new TarWriter(gzip, TarEntryFormat.Ustar, leaveOpen: true);
+        writer.WriteEntry(new UstarTarEntry(TarEntryType.SymbolicLink, name) { LinkName = target });
     }
 
     private static void WriteGzip(string path, params (string Name, byte[] Data)[] files)

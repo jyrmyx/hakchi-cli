@@ -1,6 +1,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
+using FelLib;
 using Xunit;
 
 namespace Hakchi.Cli.Tests;
@@ -90,6 +91,124 @@ public class KernelInstallPlanTests
     }
 
     [Fact]
+    public void Create_RejectsAnUnpackedDirectoryAndAModuleWithNoInstallScript()
+    {
+        using var tmp = new TempDir();
+        var dir = Path.Combine(tmp.Path, "hakchi.hmod");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "install"), "#!/bin/sh\n");
+        File.WriteAllText(Path.Combine(dir, "kernel.img"), "kernel");
+        var fes1 = Path.Combine(tmp.Path, "fes1.bin");
+        File.WriteAllBytes(fes1, new byte[128]);
+
+        var unpacked = Assert.Throws<InvalidOperationException>(() =>
+            KernelInstallPlan.Create(dir, fes1, null, null, null, null, null, dryRun: true));
+        Assert.Contains("packed", unpacked.Message);
+
+        var packed = Path.Combine(tmp.Path, "noinstall.hmod");
+        WriteGzip(packed, ("boot/kernel.img", "kernel"u8.ToArray()));
+        var missing = Assert.Throws<InvalidDataException>(() =>
+            KernelInstallPlan.Create(packed, fes1, null, null, null, null, null, dryRun: true));
+        Assert.Contains("install", missing.Message);
+    }
+
+    [Fact]
+    public void ValidateFes1AndUboot_RejectShortAndOversizedFiles()
+    {
+        using var tmp = new TempDir();
+        var fes1 = Path.Combine(tmp.Path, "fes1.bin");
+        File.WriteAllBytes(fes1, new byte[0x7f]);
+        Assert.Throws<InvalidDataException>(() => KernelInstallPlan.ValidateFes1(fes1));
+        File.WriteAllBytes(fes1, new byte[0x80]);
+        KernelInstallPlan.ValidateFes1(fes1);
+
+        var uboot = Path.Combine(tmp.Path, "uboot.bin");
+        File.WriteAllBytes(uboot, new byte[127]);
+        Assert.Throws<InvalidDataException>(() => KernelInstallPlan.ValidateUboot(uboot));
+        File.WriteAllBytes(uboot, new byte[128]);
+        Assert.Contains("bootcmd", Assert.Throws<InvalidDataException>(() => KernelInstallPlan.ValidateUboot(uboot)).Message);
+        File.WriteAllBytes(uboot, Uboot());
+        KernelInstallPlan.ValidateUboot(uboot);
+
+        var huge = Path.Combine(tmp.Path, "huge.bin");
+        using (var fs = File.Create(huge))
+            fs.SetLength(Fel.uboot_maxsize_f + 1);
+        Assert.Throws<InvalidDataException>(() => KernelInstallPlan.ValidateFes1(huge));
+        Assert.Throws<InvalidDataException>(() => KernelInstallPlan.ValidateUboot(huge));
+    }
+
+    [Fact]
+    public void ValidateBootImage_RejectsAMissingTokenAndASizeThatDoesNotFit()
+    {
+        using var tmp = new TempDir();
+        var plain = WriteBoot(tmp.Path, "consoleblank=0");
+        Assert.Contains("hakchi-shell", Assert.Throws<InvalidDataException>(() => KernelInstallPlan.ValidateBootImage(plain)).Message);
+
+        var shortImage = Path.Combine(tmp.Path, "short.img");
+        File.WriteAllBytes(shortImage, new byte[100]);
+        Assert.Contains("too small", Assert.Throws<InvalidDataException>(() => KernelInstallPlan.ValidateBootImage(shortImage)).Message);
+
+        var oversized = BootImage("hakchi-shell");
+        BitConverter.GetBytes(10_000_000).CopyTo(oversized, 8);
+        var oversizedPath = Path.Combine(tmp.Path, "big.img");
+        File.WriteAllBytes(oversizedPath, oversized);
+        Assert.Contains("does not fit", Assert.Throws<InvalidDataException>(() => KernelInstallPlan.ValidateBootImage(oversizedPath)).Message);
+    }
+
+    [Fact]
+    public void Create_AcceptsBaseHmodsAndANewBackupPath()
+    {
+        using var tmp = new TempDir();
+        var hmod = Path.Combine(tmp.Path, "hakchi.hmod");
+        WriteGzip(hmod,
+            ("install", "#!/bin/sh\n"u8.ToArray()),
+            ("boot/boot.img", BootImage("hakchi-shell")),
+            ("boot/uboot.bin", Uboot()));
+        var fes1 = Path.Combine(tmp.Path, "fes1.bin");
+        File.WriteAllBytes(fes1, new byte[128]);
+        var baseHmods = Path.Combine(tmp.Path, "base.hmod");
+        WriteGzip(baseHmods, ("install", "#!/bin/sh\n"u8.ToArray()));
+        var backup = Path.Combine(tmp.Path, "out", "stock.img");
+        Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+
+        using var plan = KernelInstallPlan.Create(hmod, fes1, null, null, baseHmods, null, backup, dryRun: true);
+        Assert.Equal(Path.GetFullPath(backup), plan.BackupOutPath);
+        Assert.Equal(Path.GetFullPath(baseHmods), plan.BaseHmodsPath);
+    }
+
+    [Fact]
+    public void Create_DeletesExtractedImagesWhenALaterCheckFails()
+    {
+        using var tmp = new TempDir();
+        var hmod = Path.Combine(tmp.Path, "hakchi.hmod");
+        WriteGzip(hmod,
+            ("install", "#!/bin/sh\n"u8.ToArray()),
+            ("boot/boot.img", BootImage("hakchi-shell")),
+            ("boot/uboot.bin", Uboot()));
+        var fes1 = Path.Combine(tmp.Path, "fes1.bin");
+        File.WriteAllBytes(fes1, new byte[128]);
+        var backup = Path.Combine(tmp.Path, "stock.img");
+        File.WriteAllText(backup, "already");
+        var before = TempExtracts();
+
+        var exists = Assert.Throws<InvalidOperationException>(() =>
+            KernelInstallPlan.Create(hmod, fes1, null, null, null, null, backup, dryRun: true));
+        Assert.Contains("already exists", exists.Message);
+        Assert.Equal(before, TempExtracts());
+
+        var missingDir = Path.Combine(tmp.Path, "missing", "stock.img");
+        Assert.Throws<DirectoryNotFoundException>(() =>
+            KernelInstallPlan.Create(hmod, fes1, null, null, null, null, missingDir, dryRun: true));
+        Assert.Equal(before, TempExtracts());
+
+        var notes = Path.Combine(tmp.Path, "notes.txt");
+        File.WriteAllText(notes, "not an archive");
+        Assert.Throws<InvalidDataException>(() =>
+            KernelInstallPlan.Create(hmod, fes1, null, null, notes, null, null, dryRun: true));
+        Assert.Equal(before, TempExtracts());
+    }
+
+    [Fact]
     public void RecoveryShell_AcceptsRamdiskAndRejectsAMountedRoot()
     {
         var output = """
@@ -106,7 +225,36 @@ public class KernelInstallPlanTests
 
         var noBoot = probe with { BootPresent = false };
         Assert.Throws<InvalidOperationException>(() => RecoveryShell.Ensure(noBoot, "hakchi-shell"));
+
+        RecoveryShell.Ensure(probe with { RootType = "ramfs" }, "hakchi-shell");
+        RecoveryShell.Ensure(probe with { RootType = "tmpfs" }, "hakchi-shell");
+        var wrongImage = Assert.Throws<InvalidOperationException>(() =>
+            RecoveryShell.Ensure(probe with { Cmdline = "consoleblank=0" }, "hakchi-shell"));
+        Assert.Contains("hakchi-shell", wrongImage.Message);
     }
+
+    [Fact]
+    public void RecoveryShell_ParseKeepsTheLastBootLineAndRamCheckReadsRootType()
+    {
+        var probe = RecoveryShell.Parse("BOOT_OK\nBOOT_MISSING\nCMDLINE=hakchi-shell\nROOTTYPE=tmpfs\n");
+        Assert.False(probe.BootPresent);
+        Assert.Equal("hakchi-shell", probe.Cmdline);
+        Assert.Equal("tmpfs", probe.RootType);
+
+        Assert.True(RecoveryShell.StillOnRamDisk("VERSION boot=1\nROOTTYPE=ubifs\nROOTTYPE=ramfs\n"));
+        Assert.False(RecoveryShell.StillOnRamDisk("VERSION boot=1\nROOTTYPE=ubifs\n"));
+    }
+
+    [Fact]
+    public void AndroidBootImage_RequiresTheEightByteMagic()
+    {
+        Assert.True(AndroidBootImage.HasMagic(new MemoryStream("ANDROID!rest"u8.ToArray())));
+        Assert.False(AndroidBootImage.HasMagic(new MemoryStream("BOOTIMG!"u8.ToArray())));
+        Assert.False(AndroidBootImage.HasMagic(new MemoryStream("ANDR"u8.ToArray())));
+    }
+
+    private static string[] TempExtracts() =>
+        Directory.GetFiles(Path.GetTempPath(), "hakchi-cli-*").OrderBy(f => f, StringComparer.Ordinal).ToArray();
 
     private static string WriteBoot(string directory, string cmdline)
     {

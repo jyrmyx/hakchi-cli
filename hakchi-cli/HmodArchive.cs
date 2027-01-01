@@ -164,6 +164,19 @@ internal static class HmodArchive
         }
     }
 
+    /// <summary>
+    /// Busybox needs <c>-xz</c> for a gzip hmod. A plain <c>-x</c> is the ustar form.
+    /// A directory is packed to ustar before this runs.
+    /// </summary>
+    internal static string TarExtractCommand(string ustarCommand, HmodSourceKind kind)
+    {
+        if (kind == HmodSourceKind.Directory)
+            throw new InvalidOperationException("A directory hmod is packed to ustar before upload.");
+        return kind == HmodSourceKind.Gzip
+            ? ustarCommand.Replace("tar -xC", "tar -xzC", StringComparison.Ordinal)
+            : ustarCommand;
+    }
+
     public static void EnsureUserModule(HmodInspection inspection)
     {
         if (!inspection.IsKernelModule)

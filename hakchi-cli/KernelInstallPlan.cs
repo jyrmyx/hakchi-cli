@@ -235,6 +235,16 @@ internal sealed class KernelInstallPlan : IDisposable
     }
 }
 
+internal static class AndroidBootImage
+{
+    public static bool HasMagic(Stream stream)
+    {
+        var magic = new byte[8];
+        var n = stream.Read(magic, 0, magic.Length);
+        return n == 8 && Encoding.ASCII.GetString(magic) == "ANDROID!";
+    }
+}
+
 internal readonly record struct RecoveryProbe(string Cmdline, string RootType, bool BootPresent);
 
 internal static class RecoveryShell
@@ -276,6 +286,18 @@ internal static class RecoveryShell
             throw new InvalidOperationException(
                 $"Root filesystem is \"{probe.RootType}\", not a RAM disk. NAND was not modified.");
         }
+    }
+
+    public static bool StillOnRamDisk(string output)
+    {
+        foreach (var raw in output.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line is "ROOTTYPE=rootfs" or "ROOTTYPE=ramfs" or "ROOTTYPE=tmpfs")
+                return true;
+        }
+
+        return false;
     }
 
     public const string ProbeScript = """
