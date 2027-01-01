@@ -20,11 +20,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-26 is Apple Silicon; .NET cross-compiles osx-x64 fine from here.
-          # macos-14 runners were retired on 2026-11-02.
-          - os: macos-26
+          # Intel image: arm64 GitHub runners are not being assigned (macos-14
+          # retired 2026-11-02; macos-26 queues until cancelled). dotnet can
+          # cross-publish osx-arm64. bundle_native skips a libusb whose arch
+          # does not match the RID, so the arm64 zip does not get an x86_64 dylib.
+          - os: macos-15-intel
             rid: osx-arm64
-          - os: macos-26
+          - os: macos-15-intel
             rid: osx-x64
           - os: ubuntu-22.04
             rid: linux-x64
