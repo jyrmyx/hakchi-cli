@@ -562,9 +562,35 @@ internal sealed class DeviceSession : IDisposable
 
     public string PickEmulator(ConsoleGamesLayout layout, GamePackage package)
     {
+        if (package.System == GamePackager.GameSystem.Ps1)
+            return PickPs1Emulator(layout, package.Emulator);
         if (package.System == GamePackager.GameSystem.Snes)
             return PickSnesEmulator(layout, package.Emulator);
         return PickNesEmulator(layout, package.Emulator);
+    }
+
+    public string PickPs1Emulator(ConsoleGamesLayout layout, string preferred = GamePackager.DefaultPs1Emulator)
+    {
+        if (preferred.Contains("kachikachi", StringComparison.OrdinalIgnoreCase) ||
+            preferred.Contains("canoe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "A PlayStation game cannot use the NES or SNES emulator.");
+        }
+
+        if (layout.PlayStation != null)
+        {
+            var picked = Ps1Runtime.PickCommand(layout.PlayStation);
+            if (!string.IsNullOrWhiteSpace(picked))
+                return picked;
+        }
+
+        if (preferred.Contains("pcsx", StringComparison.OrdinalIgnoreCase) ||
+            preferred.Contains("retroarch", StringComparison.OrdinalIgnoreCase))
+            return preferred;
+
+        throw new InvalidOperationException(
+            "No PCSX-ReARMed command is available. Install the core before add-game.");
     }
 
     public string PickNesEmulator(ConsoleGamesLayout layout, string preferred = GamePackager.DefaultNesEmulator)
@@ -661,11 +687,8 @@ internal sealed class DeviceSession : IDisposable
                 ? $"[grey]Remote storage:[/] {Markup.Escape(destGameDir)}  [grey]menu link:[/] {Markup.Escape(menuLink)}"
                 : $"[grey]Remote destination:[/] {Markup.Escape(destGameDir)}");
 
-        // Soft free-space check (df_avail_kb=0 often means parse failed — ignore)
         var localSize = DirSize(package.LocalDirectory);
-        if (layout.AvailableKb is > 1024 && localSize > layout.AvailableKb.Value * 1024)
-            throw new IOException(
-                $"Not enough free space on console (need ~{localSize / 1024} KiB, df reports {layout.AvailableKb} KiB avail).");
+        EnsureFreeSpace(layout.AvailableKb, localSize);
 
         // If game already present anywhere under target, refuse unless force
         var existing = Run(
@@ -695,14 +718,26 @@ internal sealed class DeviceSession : IDisposable
         //   001/CODE/CODE.desktop → REAL directory + desktop only (NOT a symlink to .storage)
         // Clover does not list games that are pure symlinks into .storage.
         var mediaBase = useLinkedStorage ? storageParent! : GamePackager.GamesMountPath;
+        if (package.System == GamePackager.GameSystem.Ps1)
+            GamePackager.RewritePs1Core(package, emu);
         GamePackager.RewriteDesktopPaths(package, emu, mediaBase);
 
         Run($"mkdir -p \"{Escape(fileParent)}\" \"{Escape(menuParent)}\"", timeoutMs: 15000);
 
-        using var tarStream = BuildTarOfDirectory(package.LocalDirectory, code);
-        tarStream.Position = 0;
-        AnsiConsole.MarkupLine($"[grey]Uploading package to storage ({tarStream.Length} bytes)…[/]");
-        RunWithStdin($"tar -xC \"{Escape(fileParent)}\"", tarStream, timeoutMs: 600000);
+        var tarPath = WritePackageTar(package.LocalDirectory, code);
+        try
+        {
+            using var tarStream = File.OpenRead(tarPath);
+            AnsiConsole.MarkupLine($"[grey]Uploading package to storage ({tarStream.Length} bytes)…[/]");
+            RunWithStdin(
+                $"tar -xC \"{Escape(fileParent)}\"",
+                tarStream,
+                timeoutMs: GameUploadTimeoutMs(tarStream.Length));
+        }
+        finally
+        {
+            try { File.Delete(tarPath); } catch { /* temp tar */ }
+        }
 
         string menuDesktopPath;
         if (useLinkedStorage)
@@ -760,34 +795,51 @@ internal sealed class DeviceSession : IDisposable
         return new UploadResult(destGameDir, localSize);
     }
 
-    private static MemoryStream BuildTarOfDirectory(string directory, string rootName)
+    /// <summary>
+    /// USTAR with uid 0. A temp file, so a disc image is not held in a MemoryStream.
+    /// </summary>
+    internal static string WritePackageTar(string directory, string rootName)
     {
-        // macOS user IDs (often > 2^21) and some timestamps exceed classic USTAR field
-        // limits. Write controlled metadata (uid/gid 0, mode 0644) so tar is portable.
-        var ms = new MemoryStream();
-        using (var writer = new TarWriter(ms, TarEntryFormat.Ustar, leaveOpen: true))
+        var path = Path.Combine(Path.GetTempPath(), "hakchi-cli-game-" + Guid.NewGuid().ToString("N") + ".tar");
+        using var output = File.Create(path);
+        using var writer = new TarWriter(output, TarEntryFormat.Ustar, leaveOpen: true);
+        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
         {
-            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            var rel = Path.GetRelativePath(directory, file).Replace('\\', '/');
+            var entryName = rootName + "/" + rel;
+            using var fs = File.OpenRead(file);
+            var entry = new UstarTarEntry(TarEntryType.RegularFile, entryName)
             {
-                var rel = Path.GetRelativePath(directory, file).Replace('\\', '/');
-                var entryName = rootName + "/" + rel;
-                using var fs = File.OpenRead(file);
-                var entry = new UstarTarEntry(TarEntryType.RegularFile, entryName)
-                {
-                    Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite |
-                           UnixFileMode.GroupRead | UnixFileMode.OtherRead,
-                    Uid = 0,
-                    Gid = 0,
-                    UserName = "root",
-                    GroupName = "root",
-                    ModificationTime = DateTimeOffset.UnixEpoch.AddSeconds(1_700_000_000),
-                    DataStream = fs,
-                };
-                writer.WriteEntry(entry);
-            }
+                Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite |
+                       UnixFileMode.GroupRead | UnixFileMode.OtherRead,
+                Uid = 0,
+                Gid = 0,
+                UserName = "root",
+                GroupName = "root",
+                ModificationTime = DateTimeOffset.UnixEpoch.AddSeconds(1_700_000_000),
+                DataStream = fs,
+            };
+            writer.WriteEntry(entry);
         }
-        ms.Position = 0;
-        return ms;
+        return path;
+    }
+
+    internal static int GameUploadTimeoutMs(long bytes)
+    {
+        // Userspace RNDIS is slow. Budget about 64 KiB/s plus a minute, up to six hours.
+        var seconds = 60L + bytes / (64 * 1024);
+        return (int)Math.Clamp(seconds * 1000, 180_000L, 21_600_000L);
+    }
+
+    internal static void EnsureFreeSpace(long? availableKb, long localBytes)
+    {
+        if (availableKb is not long avail)
+            return;
+        if (localBytes > avail * 1024)
+        {
+            throw new IOException(
+                $"Not enough free space on console (need ~{localBytes / 1024} KiB, df reports {avail} KiB available).");
+        }
     }
 
     private static long DirSize(string path) =>
@@ -846,6 +898,7 @@ internal sealed class ConsoleGamesLayout
     public long? AvailableKb { get; set; }
     public List<string> AvailableEmulators { get; set; } = new();
     public string SampleExec { get; set; } = "";
+    public Ps1Probe? PlayStation { get; set; }
 }
 
 internal sealed record UploadResult(string RemoteDirectory, long BytesUploaded);

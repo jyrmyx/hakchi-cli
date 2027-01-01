@@ -3,7 +3,7 @@
 Headless **macOS / Linux** CLI for Nintendo Classic Mini consoles running **hakchi**.
 
 - List games over USB RNDIS + SSH  
-- **Add games** (one file, many files, or globs) for **NES + SNES** — no Windows full-library sync  
+- **Add games** (one file, many files, or globs) for **NES, SNES, and PlayStation discs** — no Windows full-library sync  
 - **Install and remove hmods** on a Mini that already runs hakchi  
 - **Install the custom kernel** by membooting the official recovery image (the image's own script writes NAND)  
 - FEL / clovershell helpers for low-level work  
@@ -130,6 +130,9 @@ Batch mode packages everything first, uses **one** SSH session, uploads in order
 |-------|--------|--------|
 | `.nes` / zip with one `.nes` | NES | Stock kachikachi |
 | `.sfc` / `.smc` / `.sfrom` / zip | SNES | Converted to canoe `.sfrom` |
+| `.pbp`, `.chd`, or one `.cue` plus the `.bin` files it names | PlayStation | Needs RetroArch, a PCSX-ReARMed hmod, and a BIOS already on the Mini |
+
+PlayStation games use prefix `CLV-Z`. `D`, `E`, `G`, `H`, `P`, `S`, and `U` are already used on a hakchi Mini (disk system, PC Engine, Genesis, NES, the built-in games, menu folders, and SNES). `add-game` looks for `/bin/retroarch` or `/bin/retroarch-clover`, a `/bin/km_pcsx*` wrapper or a core under `/etc/libretro/core/`, and `scph5500.bin`, `scph5501.bin`, or `scph5502.bin` in `/etc/libretro/system`. If any of those is missing it stops and prints the paths it checked. The BIOS is yours to supply. A `.chd` is copied as-is; this Mini already launches CHD through `retroarch-clover`. Multi-disc `.m3u` is rejected. The disc is streamed to a temp tar, and the upload is refused when `df` reports less free space than the package.
 
 On the console, custom games live under letter folders (e.g. **AKU – NIN**, **POC – TOE**). The CLI places titles by sort name; `./run games` lists everything on disk.
 
@@ -176,7 +179,7 @@ Before `boot` runs, the command checks that the shell is still a RAM disk and th
 
 ## Other systems
 
-Only **NES** and **SNES** packaging are wired up so far. If you need another **system** (e.g. Genesis/Mega Drive, GB/GBC, N64, arcade cores, or whatever your hakchi box already emulates), open an issue or ask — adding a system is usually a small, focused change once the console already has the right core/emulator.
+**PlayStation** discs are packaged by `add-game` once RetroArch and PCSX-ReARMed are already on the Mini. Other systems (Genesis/Mega Drive, GB/GBC, N64, arcade cores) are not wired up. Adding one is usually a small change once the console already has that core.
 
 ## Layout
 

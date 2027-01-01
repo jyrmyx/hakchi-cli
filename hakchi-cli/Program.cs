@@ -780,7 +780,7 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
     public sealed class Settings : CommandSettings
     {
         [CommandArgument(0, "<roms>")]
-        [Description("One or more ROMs/zips, or a shell/glob pattern (e.g. ~/Downloads/*.zip game.nes)")]
+        [Description("NES, SNES, or PlayStation discs (.pbp .chd .cue), or a zip of one")]
         public string[] Paths { get; init; } = Array.Empty<string>();
 
         [CommandOption("-t|--timeout")]
@@ -815,7 +815,7 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
     public override int Execute(CommandContext context, Settings settings)
     {
         AnsiConsole.MarkupLine("[yellow]Add-only game upload — will not full-sync or mass-delete games.[/]");
-        AnsiConsole.MarkupLine("[grey]Supports NES (.nes) and SNES (.sfc/.smc/.sfrom), or a zip with one of those.[/]");
+        AnsiConsole.MarkupLine("[grey]Supports NES (.nes), SNES (.sfc/.smc/.sfrom), and PlayStation (.pbp, .chd, .cue), or a zip of one.[/]");
         AnsiConsole.MarkupLine("[grey]Requires a Classic already running [white]hakchi[/] (this tool does not flash stock → hakchi).[/]");
 
         try
@@ -879,6 +879,16 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
             session.Connect(settings.TimeoutSeconds);
             // One layout probe for the whole batch
             var layout = session.ProbeGamesLayout();
+            if (packages.Any(p => p.Package.System == GamePackager.GameSystem.Ps1))
+            {
+                var probe = Ps1Runtime.Parse(session.RunScript(Ps1Runtime.ProbeScript, timeoutMs: 60000));
+                Ps1Runtime.Ensure(probe);
+                layout.PlayStation = probe;
+                var command = Ps1Runtime.PickCommand(probe);
+                var bios = probe.Bios.FirstOrDefault() ?? "";
+                AnsiConsole.MarkupLine(
+                    $"[grey]PlayStation:[/] {Markup.Escape(command ?? "")}  [grey]BIOS:[/] {Markup.Escape(bios)}");
+            }
 
             var uploaded = 0;
             var uploadFailures = new List<(string Name, string Error)>();

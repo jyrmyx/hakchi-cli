@@ -9,7 +9,7 @@ namespace Hakchi.Cli;
 /// Packages a ROM (or zip containing one) into a hakchi-style CLV game folder.
 /// Supports NES (.nes) and SNES (.sfc/.smc/.sfrom) including zip wrappers.
 /// </summary>
-internal static class GamePackager
+internal static partial class GamePackager
 {
     public const string DefaultNesEmulator = "/bin/clover-kachikachi-wr";
     public const string DefaultNesArgs =
@@ -34,7 +34,13 @@ internal static class GamePackager
     private static readonly HashSet<string> SupportedRomExt = new(
         NesExt.Concat(SnesExt), StringComparer.OrdinalIgnoreCase);
 
-    public enum GameSystem { Nes, Snes }
+    public enum GameSystem { Nes, Snes, Ps1 }
+
+    /// <summary>
+    /// Matches the km_ wrapper on this Mini: <c>exec retroarch-clover &lt;core&gt; "$@"</c>.
+    /// Upload replaces it when the probe finds the installed PCSX wrapper.
+    /// </summary>
+    public const string DefaultPs1Emulator = "/bin/km_pcsx_rearmed";
 
     public static GamePackage Package(string inputPath, string? outputRoot = null, string? emulatorOverride = null)
     {
@@ -44,6 +50,9 @@ internal static class GamePackager
         outputRoot = ResolveOutputRoot(outputRoot);
 
         var ext = Path.GetExtension(inputPath).ToLowerInvariant();
+        if (ext is ".pbp" or ".chd" or ".cue" or ".m3u" || (ext == ".zip" && ZipIsPlayStation(inputPath)))
+            return PackagePlayStation(inputPath, outputRoot, emulatorOverride);
+
         string romFileName;
         byte[] romData;
         string displaySourceName;
@@ -61,7 +70,7 @@ internal static class GamePackager
         else
         {
             throw new NotSupportedException(
-                $"Unsupported file type '{ext}'. Supported: .nes, .sfc, .smc, .sfrom, or .zip containing one of those.");
+                $"Unsupported file type '{ext}'. Supported: .nes, .sfc, .smc, .sfrom, .pbp, .chd, .cue, or a .zip of one of those.");
         }
 
         var romExt = Path.GetExtension(romFileName).ToLowerInvariant();
@@ -275,7 +284,7 @@ internal static class GamePackager
                     $"Zip contains '{all[0].Name}' which is not a supported ROM.");
             else
                 throw new InvalidOperationException(
-                    "No supported ROM found inside the zip (.nes / .sfc / .smc / .sfrom).");
+                    "No supported ROM found inside the zip (.nes / .sfc / .smc / .sfrom / .pbp / .chd / .cue).");
         }
         else
         {
@@ -338,16 +347,29 @@ internal static class GamePackager
         return false;
     }
 
-    public static uint Crc32(ReadOnlySpan<byte> data)
+    public static uint Crc32(ReadOnlySpan<byte> data) => ~UpdateCrc(0xFFFFFFFFu, data);
+
+    internal static uint UpdateCrc(uint crc, ReadOnlySpan<byte> data)
     {
-        uint crc = 0xFFFFFFFFu;
         foreach (var b in data)
         {
             crc ^= b;
             for (int i = 0; i < 8; i++)
                 crc = (crc >> 1) ^ (0xEDB88320u & ~((crc & 1) - 1));
         }
-        return ~crc;
+        return crc;
+    }
+
+    internal static uint CopyAndCrc(Stream source, Stream destination, uint crc = 0xFFFFFFFFu)
+    {
+        var buf = new byte[64 * 1024];
+        int n;
+        while ((n = source.Read(buf, 0, buf.Length)) > 0)
+        {
+            destination.Write(buf, 0, n);
+            crc = UpdateCrc(crc, buf.AsSpan(0, n));
+        }
+        return crc;
     }
 
     private static byte[] LoadIcon(string fileName)
