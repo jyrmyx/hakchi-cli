@@ -17,14 +17,20 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Build & test (${{ matrix.os }})
+    # `label` is the required-check name. Keep it stable when the runner image changes.
+    name: Build & test (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-22.04
-          - macos-14
+        include:
+          - os: ubuntu-22.04
+            label: ubuntu-22.04
+          # macos-14 was retired on 2026-11-02. macos-26 (arm64) sits in the
+          # queue until GitHub cancels it for capacity. This job only builds
+          # and tests managed code, so an Intel image is enough.
+          - os: macos-15-intel
+            label: macos
 
     steps:
       - uses: actions/checkout@v4

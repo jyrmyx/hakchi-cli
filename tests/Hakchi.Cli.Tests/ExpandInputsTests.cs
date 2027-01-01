@@ -34,14 +34,62 @@ public class ExpandInputsTests
     }
 
     [Fact]
-    public void ExpandInputs_Dedupes()
+    public void ExpandInputs_QuestionMarkMatchesOneCharacter()
+    {
+        using var tmp = new TempDir();
+        File.WriteAllText(Path.Combine(tmp.Path, "a.nes"), "a");
+        File.WriteAllText(Path.Combine(tmp.Path, "a1.nes"), "1");
+        File.WriteAllText(Path.Combine(tmp.Path, "abc.nes"), "abc");
+
+        var result = AddGameCommand.ExpandInputs(new[] { Path.Combine(tmp.Path, "a?.nes") })
+            .Select(Path.GetFileName)
+            .ToList();
+        // '?' is one character, and a trailing '?' also matches the shorter stem (a.nes).
+        Assert.Equal(new[] { "a.nes", "a1.nes" }, result);
+        Assert.DoesNotContain("abc.nes", result);
+    }
+
+    [Fact]
+    public void ExpandInputs_DedupesFileAndGlob()
     {
         using var tmp = new TempDir();
         var a = Path.Combine(tmp.Path, "a.nes");
         File.WriteAllText(a, "a");
 
-        var result = AddGameCommand.ExpandInputs(new[] { a, a }).ToList();
-        Assert.Single(result);
+        var result = AddGameCommand.ExpandInputs(new[] { a, a, Path.Combine(tmp.Path, "*.nes") }).ToList();
+        Assert.Equal(new[] { Path.GetFullPath(a) }, result);
+    }
+
+    [Fact]
+    public void ExpandInputs_SkipsBlankEntries()
+    {
+        using var tmp = new TempDir();
+        var a = Path.Combine(tmp.Path, "a.nes");
+        File.WriteAllText(a, "a");
+
+        var result = AddGameCommand.ExpandInputs(new[] { "  ", "", a }).ToList();
+        Assert.Equal(new[] { Path.GetFullPath(a) }, result);
+    }
+
+    [Fact]
+    public void ExpandInputs_ExpandsTildeToHome()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var dir = Path.Combine(home, ".hakchi-cli-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var file = Path.Combine(dir, "a.nes");
+            File.WriteAllText(file, "a");
+            var tilde = "~/" + Path.GetFileName(dir) + "/a.nes";
+
+            var result = AddGameCommand.ExpandInputs(new[] { tilde }).Single();
+            Assert.Equal(Path.GetFullPath(file), result);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Fact]
@@ -51,16 +99,28 @@ public class ExpandInputsTests
             AddGameCommand.ExpandInputs(new[] { "/no/such/file.nes" }).ToList());
     }
 
-    private sealed class TempDir : IDisposable
+    [Fact]
+    public void ExpandInputs_DirectoryIsNotARom()
     {
-        public string Path { get; } = System.IO.Path.Combine(
-            System.IO.Path.GetTempPath(), "hakchi-expand-" + Guid.NewGuid().ToString("N"));
+        using var tmp = new TempDir();
+        Assert.Throws<FileNotFoundException>(() =>
+            AddGameCommand.ExpandInputs(new[] { tmp.Path }).ToList());
+    }
 
-        public TempDir() => Directory.CreateDirectory(Path);
+    [Fact]
+    public void ExpandInputs_GlobWithNoMatches_Throws()
+    {
+        using var tmp = new TempDir();
+        var ex = Assert.Throws<FileNotFoundException>(() =>
+            AddGameCommand.ExpandInputs(new[] { Path.Combine(tmp.Path, "*.nes") }).ToList());
+        Assert.Contains("No files matched", ex.Message);
+    }
 
-        public void Dispose()
-        {
-            try { Directory.Delete(Path, recursive: true); } catch { /* ignore */ }
-        }
+    [Fact]
+    public void ExpandInputs_GlobDirectoryMissing_Throws()
+    {
+        using var tmp = new TempDir();
+        Assert.Throws<DirectoryNotFoundException>(() =>
+            AddGameCommand.ExpandInputs(new[] { Path.Combine(tmp.Path, "missing", "*.nes") }).ToList());
     }
 }

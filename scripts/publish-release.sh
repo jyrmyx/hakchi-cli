@@ -30,6 +30,16 @@ echo "Version: $VERSION"
 echo "Output:  $OUT"
 echo "RIDs:    $RIDS"
 
+dylib_matches_rid() {
+  local dylib="$1" rid="$2" archs
+  archs="$(lipo -archs "$dylib" 2>/dev/null || true)"
+  case "$rid" in
+    osx-arm64) [[ " $archs " == *" arm64 "* ]] ;;
+    osx-x64) [[ " $archs " == *" x86_64 "* ]] ;;
+    *) return 0 ;;
+  esac
+}
+
 find_libusb_dylib() {
   local candidates=(
     "${HOMEBREW_PREFIX:-/opt/homebrew}/lib/libusb-1.0.dylib"
@@ -79,6 +89,10 @@ bundle_native() {
     osx-*)
       local dylib
       if dylib="$(find_libusb_dylib)"; then
+        if ! dylib_matches_rid "$dylib" "$rid"; then
+          echo "  WARNING: $dylib is not $rid — not bundling it. Users will need brew install libusb" >&2
+          return 0
+        fi
         cp -f "$dylib" "$dir/libusb-1.0.dylib"
         # Prefer relative lookup next to the binary
         if command -v install_name_tool >/dev/null 2>&1; then
