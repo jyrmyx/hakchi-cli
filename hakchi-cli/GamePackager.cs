@@ -7,7 +7,8 @@ namespace Hakchi.Cli;
 
 /// <summary>
 /// Packages a ROM (or zip containing one) into a hakchi-style CLV game folder.
-/// Supports NES (.nes) and SNES (.sfc/.smc/.sfrom) including zip wrappers.
+/// Supports NES (.nes), SNES (.sfc/.smc/.sfrom), Mega Drive (.md/.gen/.smd/.bin),
+/// and PlayStation discs, including zip wrappers.
 /// </summary>
 internal static partial class GamePackager
 {
@@ -34,7 +35,7 @@ internal static partial class GamePackager
     private static readonly HashSet<string> SupportedRomExt = new(
         NesExt.Concat(SnesExt), StringComparer.OrdinalIgnoreCase);
 
-    public enum GameSystem { Nes, Snes, Ps1 }
+    public enum GameSystem { Nes, Snes, MegaDrive, Ps1 }
 
     /// <summary>
     /// Matches the km_ wrapper on this Mini: <c>exec retroarch-clover &lt;core&gt; "$@"</c>.
@@ -52,6 +53,8 @@ internal static partial class GamePackager
         var ext = Path.GetExtension(inputPath).ToLowerInvariant();
         if (ext is ".pbp" or ".chd" or ".cue" or ".m3u" || (ext == ".zip" && ZipIsPlayStation(inputPath)))
             return PackagePlayStation(inputPath, outputRoot, emulatorOverride);
+        if (IsMegaDrivePath(inputPath) || (ext == ".zip" && ZipIsMegaDrive(inputPath)))
+            return PackageMegaDrive(inputPath, outputRoot, emulatorOverride);
 
         string romFileName;
         byte[] romData;
@@ -70,7 +73,7 @@ internal static partial class GamePackager
         else
         {
             throw new NotSupportedException(
-                $"Unsupported file type '{ext}'. Supported: .nes, .sfc, .smc, .sfrom, .pbp, .chd, .cue, or a .zip of one of those.");
+                $"Unsupported file type '{ext}'. Supported: .nes, .sfc, .smc, .sfrom, .md, .gen, .smd, .bin, .pbp, .chd, .cue, or a .zip of one of those.");
         }
 
         var romExt = Path.GetExtension(romFileName).ToLowerInvariant();
@@ -284,7 +287,7 @@ internal static partial class GamePackager
                     $"Zip contains '{all[0].Name}' which is not a supported ROM.");
             else
                 throw new InvalidOperationException(
-                    "No supported ROM found inside the zip (.nes / .sfc / .smc / .sfrom / .pbp / .chd / .cue).");
+                    "No supported ROM found inside the zip (.nes / .sfc / .smc / .sfrom / .md / .gen / .smd / .bin / .pbp / .chd / .cue).");
         }
         else
         {

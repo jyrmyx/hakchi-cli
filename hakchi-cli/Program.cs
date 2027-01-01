@@ -780,7 +780,7 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
     public sealed class Settings : CommandSettings
     {
         [CommandArgument(0, "<roms>")]
-        [Description("NES, SNES, or PlayStation discs (.pbp .chd .cue), or a zip of one")]
+        [Description("NES, SNES, Mega Drive (.md .gen .smd .bin), or PlayStation discs (.pbp .chd .cue), or a zip of one")]
         public string[] Paths { get; init; } = Array.Empty<string>();
 
         [CommandOption("-t|--timeout")]
@@ -815,7 +815,7 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
     public override int Execute(CommandContext context, Settings settings)
     {
         AnsiConsole.MarkupLine("[yellow]Add-only game upload — will not full-sync or mass-delete games.[/]");
-        AnsiConsole.MarkupLine("[grey]Supports NES (.nes), SNES (.sfc/.smc/.sfrom), and PlayStation (.pbp, .chd, .cue), or a zip of one.[/]");
+        AnsiConsole.MarkupLine("[grey]Supports NES (.nes), SNES (.sfc/.smc/.sfrom), Mega Drive (.md, .gen, .smd, .bin), and PlayStation (.pbp, .chd, .cue), or a zip of one.[/]");
         AnsiConsole.MarkupLine("[grey]Requires a Classic already running [white]hakchi[/] (this tool does not flash stock → hakchi).[/]");
 
         try
@@ -888,6 +888,15 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
                 var bios = probe.Bios.FirstOrDefault() ?? "";
                 AnsiConsole.MarkupLine(
                     $"[grey]PlayStation:[/] {Markup.Escape(command ?? "")}  [grey]BIOS:[/] {Markup.Escape(bios)}");
+            }
+
+            if (packages.Any(p => p.Package.System == GamePackager.GameSystem.MegaDrive))
+            {
+                var probe = MdRuntime.Parse(session.RunScript(MdRuntime.ProbeScript, timeoutMs: 60000));
+                MdRuntime.Ensure(probe);
+                layout.MegaDrive = probe;
+                var command = MdRuntime.PickCommand(probe);
+                AnsiConsole.MarkupLine($"[grey]Mega Drive:[/] {Markup.Escape(command ?? "")}");
             }
 
             var uploaded = 0;
