@@ -31,10 +31,14 @@ internal static class HmodInstaller
 
     public static IReadOnlyList<string> List(DeviceSession session)
     {
+        // Installed modules are recorded as /var/lib/hakchi/hmod/uninstall-<name>.
+        // pack_list prints the name. A raw ls shows the uninstall- filename instead.
         var raw = session.RunScript(
             """
             set +e
-            if [ -d /var/lib/hakchi/hmod ]; then
+            if command -v hakchi >/dev/null 2>&1; then
+              hakchi pack_list
+            elif [ -d /var/lib/hakchi/hmod ]; then
               ls -1 /var/lib/hakchi/hmod
             else
               echo HMOD_NONE
