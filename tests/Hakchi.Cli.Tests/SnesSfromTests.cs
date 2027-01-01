@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using Xunit;
 
 namespace Hakchi.Cli.Tests;
@@ -5,53 +7,114 @@ namespace Hakchi.Cli.Tests;
 public class SnesSfromTests
 {
     [Fact]
-    public void ConvertToSfrom_GrowsRomByHeaders()
+    public void ConvertToSfrom_WritesCanoeHeadersAroundTheRom()
     {
-        var rom = MakeLoRom();
+        var rom = RomFixtures.LoRom();
+        rom[0] = 0x5A;
         var sfrom = SnesSfrom.ConvertToSfrom(rom, out var saveCount);
-        Assert.True(sfrom.Length > rom.Length);
+
+        int h1 = Marshal.SizeOf<SnesSfrom.SfromHeader1>();
+        int h2 = Marshal.SizeOf<SnesSfrom.SfromHeader2>();
+        Assert.Equal(h1 + rom.Length + h2, sfrom.Length);
         Assert.Equal(0, saveCount);
-        // Header1 magic-ish first dword
-        Assert.Equal(0x00, sfrom[0]);
-        Assert.Equal(0x01, sfrom[1]);
-        Assert.Equal(0x00, sfrom[2]);
-        Assert.Equal(0x00, sfrom[3]);
+        Assert.Equal(0x5A, sfrom[h1]);
+
+        Assert.Equal(0x00000100u, BinaryPrimitives.ReadUInt32LittleEndian(sfrom));
+        Assert.Equal((uint)sfrom.Length, BinaryPrimitives.ReadUInt32LittleEndian(sfrom.AsSpan(4)));
+
+        int idAt = Marshal.OffsetOf<SnesSfrom.SfromHeader1>(nameof(SnesSfrom.SfromHeader1.VCGameID)).ToInt32();
+        Assert.Equal("WUP-XXXX", System.Text.Encoding.ASCII.GetString(sfrom, idAt, 8));
+
+        int footer = h1 + rom.Length;
+        Assert.Equal(60, sfrom[footer + Field(nameof(SnesSfrom.SfromHeader2.FPS))]);
+        Assert.Equal(0x5A, sfrom[footer + Field(nameof(SnesSfrom.SfromHeader2.Volume))]);
+        Assert.Equal((byte)SnesSfrom.SnesRomType.LoRom, sfrom[footer + Field(nameof(SnesSfrom.SfromHeader2.RomType))]);
+        Assert.Equal(0u, ReadU32(sfrom, footer + Field(nameof(SnesSfrom.SfromHeader2.Chip))));
     }
 
     [Fact]
     public void ConvertToSfrom_Strips512ByteCopierHeader()
     {
-        var body = MakeLoRom();
-        var withHeader = new byte[512 + body.Length];
-        Array.Copy(body, 0, withHeader, 512, body.Length);
-        // Make length not multiple of 1024 so strip triggers
-        // body is 0x8000; +512 = 0x8200, not multiple of 1024? 0x8200 % 1024 = 512 ≠ 0 ✓
+        var body = RomFixtures.LoRom();
+        body[0] = 0x5A;
+        var withHeader = RomFixtures.WithCopierHeader(body);
+
         var sfrom = SnesSfrom.ConvertToSfrom(withHeader, out _);
-        Assert.True(sfrom.Length > body.Length);
+
+        int h1 = Marshal.SizeOf<SnesSfrom.SfromHeader1>();
+        int h2 = Marshal.SizeOf<SnesSfrom.SfromHeader2>();
+        Assert.Equal(h1 + body.Length + h2, sfrom.Length);
+        Assert.Equal(0x5A, sfrom[h1]);
+        Assert.Equal(body[1], sfrom[h1 + 1]);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 3)]
+    [InlineData(5, 3)]
+    public void ConvertToSfrom_SaveCountIsThreeWheneverSramIsPresent(byte sramSize, int expected)
+    {
+        var rom = RomFixtures.LoRom(sramSize: sramSize);
+        SnesSfrom.ConvertToSfrom(rom, out var saveCount);
+        Assert.Equal(expected, saveCount);
+    }
+
+    [Theory]
+    [InlineData(0x00, 0x0000, 0x00)]
+    [InlineData(0x13, 0x0000, 0x0C)] // SuperFX
+    [InlineData(0x03, 0x10BD, 0x00)] // DSP-1 (Mario Kart preset)
+    [InlineData(0x34, 0x109C, 0x00)] // SA-1 (Super Mario RPG preset)
+    public void ConvertToSfrom_SetsChipAndPresetFromCartridgeType(byte cartType, int preset, int chip)
+    {
+        var rom = RomFixtures.LoRom(romType: cartType);
+        var sfrom = SnesSfrom.ConvertToSfrom(rom, out _);
+        int footer = Marshal.SizeOf<SnesSfrom.SfromHeader1>() + rom.Length;
+
+        Assert.Equal((ushort)preset, BinaryPrimitives.ReadUInt16LittleEndian(
+            sfrom.AsSpan(footer + Field(nameof(SnesSfrom.SfromHeader2.PresetID)))));
+        Assert.Equal((uint)chip, ReadU32(sfrom, footer + Field(nameof(SnesSfrom.SfromHeader2.Chip))));
     }
 
     [Fact]
-    public void ConvertToSfrom_DetectsSramSaveCount()
+    public void GetCorrectHeader_DetectsHiRomWhenLoRomHeaderIsAbsent()
     {
-        var rom = MakeLoRom(sramSize: 3);
-        SnesSfrom.ConvertToSfrom(rom, out var saveCount);
-        Assert.Equal(3, saveCount);
+        var rom = RomFixtures.HiRom();
+        var header = SnesSfrom.GetCorrectHeader(rom, out var romType, out var title);
+
+        Assert.Equal(SnesSfrom.SnesRomType.HiRom, romType);
+        Assert.Equal("HIROM GAME", title);
+        Assert.Equal(0x21, header.RomMakeup);
     }
 
-    private static byte[] MakeLoRom(byte sramSize = 0)
+    [Theory]
+    [InlineData(0x20, (byte)SnesSfrom.SnesRomType.LoRom, "LO TITLE")]
+    [InlineData(0x21, (byte)SnesSfrom.SnesRomType.HiRom, "HI TITLE")]
+    public void GetCorrectHeader_PrefersMapModeBitWhenBothHeadersMatch(
+        byte loMakeup, byte expected, string expectedTitle)
     {
-        var rom = new byte[0x8000];
-        var title = System.Text.Encoding.ASCII.GetBytes("TEST GAME            ");
-        Array.Copy(title, 0, rom, 0x7FC0, 21);
-        rom[0x7FD5] = 0x20;
-        rom[0x7FD6] = 0x00;
-        rom[0x7FD7] = 0x09;
-        rom[0x7FD8] = sramSize;
-        rom[0x7FD9] = 0x01;
-        rom[0x7FDC] = 0xFF;
-        rom[0x7FDD] = 0xFF;
-        rom[0x7FDE] = 0x00;
-        rom[0x7FDF] = 0x00;
-        return rom;
+        var rom = RomFixtures.BothMaps(loMakeup);
+        SnesSfrom.GetCorrectHeader(rom, out var romType, out var title);
+        Assert.Equal(expected, (byte)romType);
+        Assert.Equal(expectedTitle, title);
     }
+
+    [Fact]
+    public void ConvertToSfrom_EmptyRom_Throws()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => SnesSfrom.ConvertToSfrom([], out _));
+        Assert.Contains("Empty", ex.Message);
+    }
+
+    [Fact]
+    public void ConvertToSfrom_RomTooSmallForHeader_Throws()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => SnesSfrom.ConvertToSfrom(new byte[1024], out _));
+        Assert.Contains("too small", ex.Message);
+    }
+
+    private static int Field(string name) =>
+        Marshal.OffsetOf<SnesSfrom.SfromHeader2>(name).ToInt32();
+
+    private static uint ReadU32(byte[] buf, int offset) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(offset));
 }

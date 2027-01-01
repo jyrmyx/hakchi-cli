@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\hakchi-cli\hakchi-cli.csproj" />
+    <ProjectReference Include="..\..\Hakchi.Fel\Hakchi.Fel.csproj" />
+    <ProjectReference Include="..\..\Hakchi.Usb\Hakchi.Usb.csproj" />
   </ItemGroup>
 
 </Project>
