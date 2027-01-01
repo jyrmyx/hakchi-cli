@@ -132,7 +132,7 @@ Batch mode packages everything first, uses **one** SSH session, uploads in order
 | `.sfc` / `.smc` / `.sfrom` / zip | SNES | Converted to canoe `.sfrom` |
 | `.pbp`, `.chd`, or one `.cue` plus the `.bin` files it names | PlayStation | Needs RetroArch, a PCSX-ReARMed hmod, and a BIOS already on the Mini |
 
-PlayStation games use prefix `CLV-Z`. `D`, `E`, `G`, `H`, `P`, `S`, and `U` are already used on a hakchi Mini (disk system, PC Engine, Genesis, NES, the built-in games, menu folders, and SNES). `add-game` looks for `/bin/retroarch` or `/bin/retroarch-clover`, a `/bin/km_pcsx*` wrapper or a core under `/etc/libretro/core/`, and `scph5500.bin`, `scph5501.bin`, or `scph5502.bin` in `/etc/libretro/system`. If any of those is missing it stops and prints the paths it checked. The BIOS is yours to supply. A `.chd` is copied as-is; this Mini already launches CHD through `retroarch-clover`. Multi-disc `.m3u` is rejected. The disc is streamed to a temp tar, and the upload is refused when `df` reports less free space than the package.
+PlayStation games use prefix `CLV-Z`. `D`, `E`, `G`, `H`, `P`, `S`, and `U` are already used on a hakchi Mini (disk system, PC Engine, Genesis, NES, the built-in games, menu folders, and SNES). `add-game` looks for `/bin/retroarch` or `/bin/retroarch-clover`, a `/bin/km_pcsx*` wrapper or a core under `/etc/libretro/core/`, and `scph5500.bin`, `scph5501.bin`, or `scph5502.bin` in `/etc/libretro/system`. If any of those is missing it stops and prints the paths it checked. The BIOS is yours to supply. A `.chd` is copied as-is. Multi-disc `.m3u` is rejected. The disc is streamed to a temp tar, and the upload is refused when `df` reports less free space than the package.
 
 On the console, custom games live under letter folders (e.g. **AKU – NIN**, **POC – TOE**). The CLI places titles by sort name; `./run games` lists everything on disk.
 
@@ -151,7 +151,7 @@ An `.hmod` is a tar.gz (or an unpacked directory named `name.hmod`). On a Mini t
 
 `install-hmod` refuses `hakchi.hmod` and any archive that contains `kernel.img`. Those go through `install-kernel`, which memboots first so the stock kernel can be backed up.
 
-A PlayStation game still needs the RetroArch and PCSX-ReARMed modules on the console, plus a BIOS file you supply. This CLI does not ship a BIOS. Packaging `.pbp` / `.cue` games is not wired up yet.
+A PlayStation game still needs the RetroArch and PCSX-ReARMed modules on the console, plus a BIOS file you supply. This CLI does not ship a BIOS. Once those are installed, `add-game` packages the disc.
 
 ## Kernel install
 
@@ -207,11 +207,11 @@ Before `boot` runs, the command checks that the shell is still a RAM disk and th
 
 ## Status
 
-Working: device detect, FEL, RNDIS SSH, game list, **add-only multi-upload** (NES + SNES), letter-folder placement, **hmod install/uninstall**, **kernel install via the official recovery script**, self-contained release zips.
+Working: device detect, FEL, RNDIS SSH, game list, **add-only multi-upload** (NES, SNES, and PlayStation discs), letter-folder placement, **hmod install/uninstall**, **kernel install via the official recovery script**, self-contained release zips.
 
 Kernel install has not been run against a console in CI. There is no Classic attached there. Try `--dry-run` first, and keep the stock backup.
 
-Intentionally not included: Windows full-library sync, scrapers, a module browser, uninstall-to-stock, factory reset, WinForms. More **systems** (beyond NES/SNES) on request.
+Intentionally not included: Windows full-library sync, scrapers, a module browser, uninstall-to-stock, factory reset, WinForms. More **systems** (beyond NES, SNES, and PlayStation) on request.
 
 ## License
 
