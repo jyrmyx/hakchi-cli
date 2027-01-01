@@ -35,6 +35,8 @@
     <None Include="..\assets\blank_nes_small.png" Link="assets\blank_nes_small.png" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\assets\blank_nes_small.png')" />
     <None Include="..\assets\blank_snes-us.png" Link="assets\blank_snes-us.png" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\assets\blank_snes-us.png')" />
     <None Include="..\assets\blank_snes-us_small.png" Link="assets\blank_snes-us_small.png" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\assets\blank_snes-us_small.png')" />
+    <None Include="..\assets\blank_ps1.png" Link="assets\blank_ps1.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\assets\blank_ps1_small.png" Link="assets\blank_ps1_small.png" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\assets\blank_ps1_small.png')" />
   </ItemGroup>
 
   <ItemGroup>

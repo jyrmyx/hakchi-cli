@@ -3,16 +3,18 @@
 Headless **macOS / Linux** CLI for Nintendo Classic Mini consoles running **hakchi**.
 
 - List games over USB RNDIS + SSH  
-- **Add games** (one file, many files, or globs) for **NES + SNES** — no Windows full-library sync  
+- **Add games** (one file, many files, or globs) for **NES, SNES, and PlayStation discs** — no Windows full-library sync  
+- **Install and remove hmods** on a Mini that already runs hakchi  
+- **Install the custom kernel** by membooting the official recovery image (the image's own script writes NAND)  
 - FEL / clovershell helpers for low-level work  
 
 This is **not** the Hakchi2-CE Windows GUI. It is a small GPL-3 project inspired by and partly ported from [Hakchi2-CE](https://github.com/TeamShinkansen/Hakchi2-CE). See [NOTICE](NOTICE) for credits.
 
-## Important: the Mini must already run hakchi
+## Important: game commands need hakchi already running
 
-This tool **does not** install or flash hakchi onto a stock Classic Mini.
+`games`, `add-game`, `hmods`, and `install-hmod` talk to a Mini that is **already running hakchi**. On the game menu, USB enumerates as **RNDIS `04E8:6863`**. Stock firmware does not show that device.
 
-You need a console that already has **hakchi custom firmware** (installed earlier with Hakchi2-CE on Windows, or another supported install path). When powered on to the game menu, USB should enumerate as **RNDIS `04E8:6863`**. Stock firmware will not show that device, and `add-game` / `games` cannot talk to it.
+`install-kernel` is the separate command that installs hakchi onto a stock Mini. It does not partition NAND from the Mac. It memboots a recovery `boot.img` you supply and runs that image's `boot` script, which is the same script Hakchi2-CE runs. See [Kernel install](#kernel-install) below. The kernel, u-boot, and `fes1.bin` are not shipped here.
 
 ## Download (no build)
 
@@ -128,14 +130,56 @@ Batch mode packages everything first, uses **one** SSH session, uploads in order
 |-------|--------|--------|
 | `.nes` / zip with one `.nes` | NES | Stock kachikachi |
 | `.sfc` / `.smc` / `.sfrom` / zip | SNES | Converted to canoe `.sfrom` |
+| `.pbp`, `.chd`, or one `.cue` plus the `.bin` files it names | PlayStation | Needs RetroArch, a PCSX-ReARMed hmod, and a BIOS already on the Mini |
+
+PlayStation games use prefix `CLV-Z`. `D`, `E`, `G`, `H`, `P`, `S`, and `U` are already used on a hakchi Mini (disk system, PC Engine, Genesis, NES, the built-in games, menu folders, and SNES). `add-game` looks for `/bin/retroarch` or `/bin/retroarch-clover`, a `/bin/km_pcsx*` wrapper or a core under `/etc/libretro/core/`, and `scph5500.bin`, `scph5501.bin`, or `scph5502.bin` in `/etc/libretro/system`. If any of those is missing it stops and prints the paths it checked. The BIOS is yours to supply. A `.chd` is copied as-is. Multi-disc `.m3u` is rejected. The disc is streamed to a temp tar, and the upload is refused when `df` reports less free space than the package.
 
 On the console, custom games live under letter folders (e.g. **AKU – NIN**, **POC – TOE**). The CLI places titles by sort name; `./run games` lists everything on disk.
 
 Safety: by default the CLI refuses destructive shell ops and will not replace an existing CLV folder unless you pass `--force`.
 
-### Other systems
+## Modules (hmods)
 
-Only **NES** and **SNES** packaging are wired up so far. If you need another **system** (e.g. Genesis/Mega Drive, GB/GBC, N64, arcade cores, or whatever your hakchi box already emulates), open an issue or ask — adding a system is usually a small, focused change once the console already has the right core/emulator.
+An `.hmod` is a tar.gz (or an unpacked directory named `name.hmod`). On a Mini that already runs hakchi, `install-hmod` uploads it and runs `hakchi packs_install`. That copies the module into the overlay. It does not flash the kernel. Reboot the Mini yourself if the module does not show up.
+
+```bash
+./run hmods
+./run install-hmod ~/mods/retroarch.hmod --dry-run
+./run install-hmod ~/mods/retroarch.hmod ~/mods/pcsx_rearmed.hmod
+./run uninstall-hmod retroarch
+```
+
+`install-hmod` refuses `hakchi.hmod` and any archive that contains `kernel.img`. Those go through `install-kernel`, which memboots first so the stock kernel can be backed up.
+
+A PlayStation game still needs the RetroArch and PCSX-ReARMed modules on the console, plus a BIOS file you supply. This CLI does not ship a BIOS. Once those are installed, `add-game` packages the disc.
+
+## Kernel install
+
+Put the Mini in FEL first: power it off, hold **RESET**, and plug in USB until `./run usb` shows **1F3A:EFE8**. A Mini sitting on the game menu is not flashed from here.
+
+```bash
+./run install-kernel \
+  --hmod ~/hakchi2/mods/hmods/hakchi.hmod \
+  --fes1 ~/hakchi2/data/fes1.bin \
+  --dry-run
+
+./run install-kernel \
+  --hmod ~/hakchi2/mods/hmods/hakchi.hmod \
+  --fes1 ~/hakchi2/data/fes1.bin \
+  --base-hmods ~/hakchi2/basehmods.tar \
+  --backup-out ~/hakchi-backups/stock-kernel.img \
+  --confirm INSTALL-KERNEL
+```
+
+`--uboot` and `--boot` are optional when `boot/uboot.bin` and `boot/boot.img` are inside the hmod. The boot image cmdline must contain `hakchi-shell` (the RNDIS recovery image). The clovershell build is rejected. `--base-hmods` is the `basehmods.tar` Hakchi2-CE normally sends alongside the kernel; omit it only if you know you do not want those modules.
+
+Before `boot` runs, the command checks that the shell is still a RAM disk and that its cmdline is the image just membooted. Up to that point a power-cycle leaves NAND as it was. After `boot` starts, the script on the console is in charge of the write.
+
+`dump-kernel --output stock.img` copies the backup the install script stored on the console. It does not read raw NAND.
+
+## Other systems
+
+**PlayStation** discs are packaged by `add-game` once RetroArch and PCSX-ReARMed are already on the Mini. Other systems (Genesis/Mega Drive, GB/GBC, N64, arcade cores) are not wired up. Adding one is usually a small change once the console already has that core.
 
 ## Layout
 
@@ -163,9 +207,11 @@ Only **NES** and **SNES** packaging are wired up so far. If you need another **s
 
 ## Status
 
-Working: device detect, FEL, RNDIS SSH, game list, **add-only multi-upload** (NES + SNES), letter-folder placement, self-contained release zips.
+Working: device detect, FEL, RNDIS SSH, game list, **add-only multi-upload** (NES, SNES, and PlayStation discs), letter-folder placement, **hmod install/uninstall**, **kernel install via the official recovery script**, self-contained release zips.
 
-Intentionally not included: installing hakchi on stock hardware, Windows full-library sync, scrapers, hmod GUI, WinForms. More **systems** (beyond NES/SNES) on request.
+Kernel install has not been run against a console in CI. There is no Classic attached there. Try `--dry-run` first, and keep the stock backup.
+
+Intentionally not included: Windows full-library sync, scrapers, a module browser, uninstall-to-stock, factory reset, WinForms. More **systems** (beyond NES, SNES, and PlayStation) on request.
 
 ## License
 

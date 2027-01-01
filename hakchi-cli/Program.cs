@@ -58,6 +58,21 @@ public static class Program
                 config.AddCommand<AddGameCommand>("add-game")
                     .WithDescription("ADD-ONLY: package and upload one or more ROMs/zips (no full sync, no mass delete)");
 
+                config.AddCommand<HmodsCommand>("hmods")
+                    .WithDescription("List hmods installed on the console (read-only)");
+
+                config.AddCommand<InstallHmodCommand>("install-hmod")
+                    .WithDescription("Install one or more .hmod modules over SSH (not the kernel)");
+
+                config.AddCommand<UninstallHmodCommand>("uninstall-hmod")
+                    .WithDescription("Uninstall one hmod by name (hakchi pack_uninstall)");
+
+                config.AddCommand<DumpKernelCommand>("dump-kernel")
+                    .WithDescription("Download the stock kernel backup stored on the console");
+
+                config.AddCommand<InstallKernelCommand>("install-kernel")
+                    .WithDescription("Memboot hakchi recovery and let its boot script install the kernel (needs --confirm INSTALL-KERNEL)");
+
                 config.AddCommand<RemoteCommand>("remote")
                     .WithDescription("READ-ONLY-ish: run a shell command on the console over RNDIS SSH (no sync)");
 
@@ -765,7 +780,7 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
     public sealed class Settings : CommandSettings
     {
         [CommandArgument(0, "<roms>")]
-        [Description("One or more ROMs/zips, or a shell/glob pattern (e.g. ~/Downloads/*.zip game.nes)")]
+        [Description("NES, SNES, or PlayStation discs (.pbp .chd .cue), or a zip of one")]
         public string[] Paths { get; init; } = Array.Empty<string>();
 
         [CommandOption("-t|--timeout")]
@@ -800,7 +815,7 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
     public override int Execute(CommandContext context, Settings settings)
     {
         AnsiConsole.MarkupLine("[yellow]Add-only game upload — will not full-sync or mass-delete games.[/]");
-        AnsiConsole.MarkupLine("[grey]Supports NES (.nes) and SNES (.sfc/.smc/.sfrom), or a zip with one of those.[/]");
+        AnsiConsole.MarkupLine("[grey]Supports NES (.nes), SNES (.sfc/.smc/.sfrom), and PlayStation (.pbp, .chd, .cue), or a zip of one.[/]");
         AnsiConsole.MarkupLine("[grey]Requires a Classic already running [white]hakchi[/] (this tool does not flash stock → hakchi).[/]");
 
         try
@@ -864,6 +879,16 @@ internal sealed class AddGameCommand : Command<AddGameCommand.Settings>
             session.Connect(settings.TimeoutSeconds);
             // One layout probe for the whole batch
             var layout = session.ProbeGamesLayout();
+            if (packages.Any(p => p.Package.System == GamePackager.GameSystem.Ps1))
+            {
+                var probe = Ps1Runtime.Parse(session.RunScript(Ps1Runtime.ProbeScript, timeoutMs: 60000));
+                Ps1Runtime.Ensure(probe);
+                layout.PlayStation = probe;
+                var command = Ps1Runtime.PickCommand(probe);
+                var bios = probe.Bios.FirstOrDefault() ?? "";
+                AnsiConsole.MarkupLine(
+                    $"[grey]PlayStation:[/] {Markup.Escape(command ?? "")}  [grey]BIOS:[/] {Markup.Escape(bios)}");
+            }
 
             var uploaded = 0;
             var uploadFailures = new List<(string Name, string Error)>();
@@ -1005,7 +1030,7 @@ internal sealed class ReplCommand : Command<ReplSettings>
             var choice = AnsiConsole.Prompt(
                 new SelectionPrompt<string>()
                     .Title("[bold]What next?[/]")
-                    .PageSize(12)
+                    .PageSize(14)
                     .AddChoices(
                         "Refresh status",
                         "List USB devices",
@@ -1015,6 +1040,7 @@ internal sealed class ReplCommand : Command<ReplSettings>
                         "RNDIS info",
                         "List games (read-only SSH)",
                         "Add game (ROM/zip → console, add-only)",
+                        "List installed hmods",
                         "Clovershell: exec uname -a",
                         "Clovershell: interactive shell",
                         "Quit"));
@@ -1056,6 +1082,9 @@ internal sealed class ReplCommand : Command<ReplSettings>
                     });
                     break;
                 }
+                case "List installed hmods":
+                    new HmodsCommand().Execute(context, new HmodsCommand.Settings());
+                    break;
                 case "Clovershell: exec uname -a":
                     new ClovershellExecCommand().Execute(context, new ClovershellExecCommand.Settings
                     {
