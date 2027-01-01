@@ -564,6 +564,8 @@ internal sealed class DeviceSession : IDisposable
     {
         if (package.System == GamePackager.GameSystem.Ps1)
             return PickPs1Emulator(layout, package.Emulator);
+        if (package.System == GamePackager.GameSystem.MegaDrive)
+            return PickMdEmulator(layout, package.Emulator);
         if (package.System == GamePackager.GameSystem.Snes)
             return PickSnesEmulator(layout, package.Emulator);
         return PickNesEmulator(layout, package.Emulator);
@@ -591,6 +593,32 @@ internal sealed class DeviceSession : IDisposable
 
         throw new InvalidOperationException(
             "No PCSX-ReARMed command is available. Install the core before add-game.");
+    }
+
+    public string PickMdEmulator(ConsoleGamesLayout layout, string preferred = GamePackager.DefaultMdEmulator)
+    {
+        if (preferred.Contains("kachikachi", StringComparison.OrdinalIgnoreCase) ||
+            preferred.Contains("canoe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "A Mega Drive game cannot use the NES or SNES emulator.");
+        }
+
+        if (layout.MegaDrive != null)
+        {
+            var picked = MdRuntime.PickCommand(layout.MegaDrive);
+            if (!string.IsNullOrWhiteSpace(picked))
+                return picked;
+        }
+
+        if (preferred.Contains("m2engage", StringComparison.OrdinalIgnoreCase) ||
+            preferred.Contains("genesis", StringComparison.OrdinalIgnoreCase) ||
+            preferred.Contains("picodrive", StringComparison.OrdinalIgnoreCase) ||
+            preferred.Contains("retroarch", StringComparison.OrdinalIgnoreCase))
+            return preferred;
+
+        throw new InvalidOperationException(
+            "No Mega Drive command is available. Install m2engage or Genesis Plus GX before add-game.");
     }
 
     public string PickNesEmulator(ConsoleGamesLayout layout, string preferred = GamePackager.DefaultNesEmulator)
@@ -720,6 +748,8 @@ internal sealed class DeviceSession : IDisposable
         var mediaBase = useLinkedStorage ? storageParent! : GamePackager.GamesMountPath;
         if (package.System == GamePackager.GameSystem.Ps1)
             GamePackager.RewritePs1Core(package, emu);
+        if (package.System == GamePackager.GameSystem.MegaDrive)
+            GamePackager.RewriteMdCore(package, emu);
         GamePackager.RewriteDesktopPaths(package, emu, mediaBase);
 
         Run($"mkdir -p \"{Escape(fileParent)}\" \"{Escape(menuParent)}\"", timeoutMs: 15000);
@@ -899,6 +929,7 @@ internal sealed class ConsoleGamesLayout
     public List<string> AvailableEmulators { get; set; } = new();
     public string SampleExec { get; set; } = "";
     public Ps1Probe? PlayStation { get; set; }
+    public MdProbe? MegaDrive { get; set; }
 }
 
 internal sealed record UploadResult(string RemoteDirectory, long BytesUploaded);

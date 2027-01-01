@@ -3,7 +3,7 @@
 Headless **macOS / Linux** CLI for Nintendo Classic Mini consoles running **hakchi**.
 
 - List games over USB RNDIS + SSH  
-- **Add games** (one file, many files, or globs) for **NES, SNES, and PlayStation discs** — no Windows full-library sync  
+- **Add games** (one file, many files, or globs) for **NES, SNES, Mega Drive, and PlayStation discs** — no Windows full-library sync  
 - **Install and remove hmods** on a Mini that already runs hakchi  
 - **Install the custom kernel** by membooting the official recovery image (the image's own script writes NAND)  
 - FEL / clovershell helpers for low-level work  
@@ -130,7 +130,10 @@ Batch mode packages everything first, uses **one** SSH session, uploads in order
 |-------|--------|--------|
 | `.nes` / zip with one `.nes` | NES | Stock kachikachi |
 | `.sfc` / `.smc` / `.sfrom` / zip | SNES | Converted to canoe `.sfrom` |
+| `.md`, `.gen`, `.smd`, `.bin`, or a `.md.7z` | Mega Drive | Runs `/bin/m2engage`. A cartridge needs no BIOS. The ROM is copied as-is |
 | `.pbp`, `.chd`, or one `.cue` plus the `.bin` files it names | PlayStation | Needs RetroArch, a PCSX-ReARMed hmod, and a BIOS already on the Mini |
+
+Mega Drive games use prefix `CLV-G`. `add-game` looks for `/bin/m2engage`, then `/bin/genesis-plus-gx` or `/bin/km_genesis_plus_gx`, then a Genesis core under `/etc/libretro/core/`. The desktop command is the one it finds. `/bin/m2engage` extracts a `.7z` and otherwise hands the ROM to Genesis Plus GX, which is how the Mega Drive games already on a hakchi Mini are launched. A lone `.bin` is treated as a Mega Drive cartridge. Sega CD and 32X are not packaged.
 
 PlayStation games use prefix `CLV-Z`. `D`, `E`, `G`, `H`, `P`, `S`, and `U` are already used on a hakchi Mini (disk system, PC Engine, Genesis, NES, the built-in games, menu folders, and SNES). `add-game` looks for `/bin/retroarch` or `/bin/retroarch-clover`, a `/bin/km_pcsx*` wrapper or a core under `/etc/libretro/core/`, and `scph5500.bin`, `scph5501.bin`, or `scph5502.bin` in `/etc/libretro/system`. If any of those is missing it stops and prints the paths it checked. The BIOS is yours to supply. A `.chd` is copied as-is. Multi-disc `.m3u` is rejected. The disc is streamed to a temp tar, and the upload is refused when `df` reports less free space than the package.
 
@@ -179,7 +182,7 @@ Before `boot` runs, the command checks that the shell is still a RAM disk and th
 
 ## Other systems
 
-**PlayStation** discs are packaged by `add-game` once RetroArch and PCSX-ReARMed are already on the Mini. Other systems (Genesis/Mega Drive, GB/GBC, N64, arcade cores) are not wired up. Adding one is usually a small change once the console already has that core.
+**Mega Drive** cartridges and **PlayStation** discs are packaged by `add-game` when the Mini already has the emulator those games use. Other systems (Sega CD, 32X, GB/GBC, N64, arcade cores) are not wired up. Adding one is usually a small change once the console already has that core.
 
 ## Layout
 
@@ -207,11 +210,11 @@ Before `boot` runs, the command checks that the shell is still a RAM disk and th
 
 ## Status
 
-Working: device detect, FEL, RNDIS SSH, game list, **add-only multi-upload** (NES, SNES, and PlayStation discs), letter-folder placement, **hmod install/uninstall**, **kernel install via the official recovery script**, self-contained release zips.
+Working: device detect, FEL, RNDIS SSH, game list, **add-only multi-upload** (NES, SNES, Mega Drive, and PlayStation discs), letter-folder placement, **hmod install/uninstall**, **kernel install via the official recovery script**, self-contained release zips.
 
 Kernel install has not been run against a console in CI. There is no Classic attached there. Try `--dry-run` first, and keep the stock backup.
 
-Intentionally not included: Windows full-library sync, scrapers, a module browser, uninstall-to-stock, factory reset, WinForms. More **systems** (beyond NES, SNES, and PlayStation) on request.
+Intentionally not included: Windows full-library sync, scrapers, a module browser, uninstall-to-stock, factory reset, WinForms. More **systems** (beyond NES, SNES, Mega Drive, and PlayStation) on request.
 
 ## License
 
