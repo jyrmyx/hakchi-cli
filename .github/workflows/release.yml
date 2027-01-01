@@ -20,11 +20,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-14 is Apple Silicon; .NET cross-compiles osx-x64 fine from here.
-          # (macos-13 is deprecated / often unavailable — do not use it.)
-          - os: macos-14
+          # macos-26 is Apple Silicon; .NET cross-compiles osx-x64 fine from here.
+          # macos-14 runners were retired on 2026-11-02.
+          - os: macos-26
             rid: osx-arm64
-          - os: macos-14
+          - os: macos-26
             rid: osx-x64
           - os: ubuntu-22.04
             rid: linux-x64
