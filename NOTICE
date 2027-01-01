@@ -45,8 +45,11 @@ Please respect their respective licenses.
 ### This port
 
 macOS/Linux userspace RNDIS Ethernet stack, CLI-first add-only game
-upload (no full library sync), and packaging for NES/SNES are original
-work for this repository, still under GPL-3 as part of the combined work.
+upload (no full library sync), packaging for NES/SNES, hmod upload via
+`hakchi packs_install`, and the kernel-install flow that memboots a
+recovery image and runs its `boot` script are original work for this
+repository, still under GPL-3 as part of the combined work. This tree
+does not vendor kernel images, fes1, or a BIOS.
 
 If you improve shared protocol understanding (FEL, clovershell, canoe),
 consider documenting changes for the wider hakchi community.

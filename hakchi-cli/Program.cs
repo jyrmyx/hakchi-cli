@@ -58,6 +58,21 @@ public static class Program
                 config.AddCommand<AddGameCommand>("add-game")
                     .WithDescription("ADD-ONLY: package and upload one or more ROMs/zips (no full sync, no mass delete)");
 
+                config.AddCommand<HmodsCommand>("hmods")
+                    .WithDescription("List hmods installed on the console (read-only)");
+
+                config.AddCommand<InstallHmodCommand>("install-hmod")
+                    .WithDescription("Install one or more .hmod modules over SSH (not the kernel)");
+
+                config.AddCommand<UninstallHmodCommand>("uninstall-hmod")
+                    .WithDescription("Uninstall one hmod by name (hakchi pack_uninstall)");
+
+                config.AddCommand<DumpKernelCommand>("dump-kernel")
+                    .WithDescription("Download the stock kernel backup stored on the console");
+
+                config.AddCommand<InstallKernelCommand>("install-kernel")
+                    .WithDescription("Memboot hakchi recovery and let its boot script install the kernel (needs --confirm INSTALL-KERNEL)");
+
                 config.AddCommand<RemoteCommand>("remote")
                     .WithDescription("READ-ONLY-ish: run a shell command on the console over RNDIS SSH (no sync)");
 
@@ -1005,7 +1020,7 @@ internal sealed class ReplCommand : Command<ReplSettings>
             var choice = AnsiConsole.Prompt(
                 new SelectionPrompt<string>()
                     .Title("[bold]What next?[/]")
-                    .PageSize(12)
+                    .PageSize(14)
                     .AddChoices(
                         "Refresh status",
                         "List USB devices",
@@ -1015,6 +1030,7 @@ internal sealed class ReplCommand : Command<ReplSettings>
                         "RNDIS info",
                         "List games (read-only SSH)",
                         "Add game (ROM/zip → console, add-only)",
+                        "List installed hmods",
                         "Clovershell: exec uname -a",
                         "Clovershell: interactive shell",
                         "Quit"));
@@ -1056,6 +1072,9 @@ internal sealed class ReplCommand : Command<ReplSettings>
                     });
                     break;
                 }
+                case "List installed hmods":
+                    new HmodsCommand().Execute(context, new HmodsCommand.Settings());
+                    break;
                 case "Clovershell: exec uname -a":
                     new ClovershellExecCommand().Execute(context, new ClovershellExecCommand.Settings
                     {

@@ -139,29 +139,18 @@ internal sealed class DeviceSession : IDisposable
         return null;
     }
 
-    public string Run(string command, int timeoutMs = 60000, bool allowDestructive = false)
+    public string Run(string command, int timeoutMs = 60000, bool allowDestructive = false, bool retry = true)
     {
         if (_ssh == null || !_ssh.IsConnected)
             throw new InvalidOperationException("Not connected");
 
-        if (!allowDestructive)
-        {
-            var lower = command.ToLowerInvariant();
-            string[] banned =
-            {
-                "hakchi sync", "sync games", "rm -rf", "mkfs", "nandwrite",
-                "fdisk", "parted", "poweroff", "reboot"
-            };
-            foreach (var b in banned)
-            {
-                if (lower.Contains(b))
-                    throw new InvalidOperationException($"Refusing potentially destructive command: {command}");
-            }
-        }
+        RejectDestructive(command, allowDestructive);
 
         // Prefer short commands — long `echo BASE64 | sh` lines blow our USB MTU path.
+        // retry is false for commands that drop the USB link on purpose (recovery `boot`).
         Exception? last = null;
-        for (var attempt = 1; attempt <= 2; attempt++)
+        var attempts = retry ? 2 : 1;
+        for (var attempt = 1; attempt <= attempts; attempt++)
         {
             try
             {
@@ -172,7 +161,7 @@ internal sealed class DeviceSession : IDisposable
                     Trace.WriteLine("ssh stderr: " + cmd.Error);
                 return result;
             }
-            catch (Exception ex) when (attempt < 2)
+            catch (Exception ex) when (attempt < attempts)
             {
                 last = ex;
                 AnsiConsole.MarkupLine($"[yellow]SSH command retry ({Markup.Escape(ex.GetType().Name)})…[/]");
@@ -232,6 +221,50 @@ internal sealed class DeviceSession : IDisposable
             throw new InvalidOperationException(
                 $"Remote command failed (exit {cmd.ExitStatus}): {command}\n{cmd.Error}\n{result}");
         return result;
+    }
+
+    /// <summary>Copy a remote command's stdout into <paramref name="destination"/> without decoding it as text.</summary>
+    public void Download(string command, Stream destination, int timeoutMs = 300000, bool allowDestructive = false)
+    {
+        if (_ssh == null || !_ssh.IsConnected)
+            throw new InvalidOperationException("Not connected");
+        RejectDestructive(command, allowDestructive);
+
+        using var cmd = _ssh.CreateCommand(command);
+        cmd.CommandTimeout = TimeSpan.FromMilliseconds(timeoutMs);
+        var asyncResult = cmd.BeginExecute();
+        using var stderr = new MemoryStream();
+        var stderrTask = Task.Run(() =>
+        {
+            try { cmd.ExtendedOutputStream.CopyTo(stderr); } catch { /* channel already closed */ }
+        });
+        cmd.OutputStream.CopyTo(destination);
+        try { stderrTask.Wait(TimeSpan.FromSeconds(5)); } catch { /* stderr is diagnostic only */ }
+        cmd.EndExecute(asyncResult);
+        if (cmd.ExitStatus != 0)
+        {
+            var err = Encoding.UTF8.GetString(stderr.ToArray());
+            throw new InvalidOperationException(
+                $"Remote command failed (exit {cmd.ExitStatus}): {command}\n{err}");
+        }
+    }
+
+    private static void RejectDestructive(string command, bool allowDestructive)
+    {
+        if (allowDestructive)
+            return;
+
+        var lower = command.ToLowerInvariant();
+        string[] banned =
+        {
+            "hakchi sync", "sync games", "rm -rf", "mkfs", "nandwrite",
+            "fdisk", "parted", "poweroff", "reboot"
+        };
+        foreach (var b in banned)
+        {
+            if (lower.Contains(b))
+                throw new InvalidOperationException($"Refusing potentially destructive command: {command}");
+        }
     }
 
     public IReadOnlyList<GameEntry> ListGames()
